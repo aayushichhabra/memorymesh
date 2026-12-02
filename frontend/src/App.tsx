@@ -95,6 +95,8 @@ function App() {
   const [feed, setFeed] = useState<Array<{id: string, text: string, source: string, action: string, timestamp: string}>>([]);
   const [selectedNode, setSelectedNode] = useState<MemoryNode | null>(null);
   const [query, setQuery] = useState('');
+  const [newFactText, setNewFactText] = useState('');
+  const [newFactSource, setNewFactSource] = useState('');
   const [queryResults, setQueryResults] = useState<QueryResult[]>([]);
   const [naiveResults, setNaiveResults] = useState<QueryResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -193,6 +195,23 @@ function App() {
       fetchStats();
     }
   }, []);
+
+  const deleteAllMemory = async () => {
+    if (!confirm('Delete ALL facts? This cannot be undone.')) return;
+    setLoading(true);
+    try {
+      await fetch(`${API_BASE}/memory`, { method: 'DELETE' });
+      fetchGraph();
+      fetchStats();
+      setFeed([]);
+      setQueryResults([]);
+      setNaiveResults([]);
+    } catch (e) {
+      console.error('Failed to delete memory', e);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const fetchGraph = async (subject?: string) => {
     try {
@@ -312,6 +331,9 @@ function App() {
             <button onClick={fetchStats} className="px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300">
               Refresh Stats
             </button>
+            <button onClick={deleteAllMemory} disabled={loading} className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 disabled:opacity-50">
+              Delete All Facts
+            </button>
           </div>
         </div>
       </header>
@@ -337,6 +359,35 @@ function App() {
               <button onClick={runQuery} disabled={loading} className="mt-2 px-3 py-1 bg-purple-600 text-white text-sm rounded hover:bg-purple-700">
                 Query
               </button>
+            </div>
+
+            {/* Manual Ingestion Form */}
+            <div className="mb-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
+              <p className="text-xs font-medium text-blue-800 mb-2">Add New Fact</p>
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={newFactText}
+                  onChange={(e) => setNewFactText(e.target.value)}
+                  onKeyPress={(e) => e.key === 'Enter' && ingestFact(newFactText, newFactSource)}
+                  placeholder="Fact to ingest (e.g., 'Database uses PostgreSQL 15')"
+                  className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                />
+                <input
+                  type="text"
+                  value={newFactSource}
+                  onChange={(e) => setNewFactSource(e.target.value)}
+                  placeholder="Source name (e.g., 'DB Config')"
+                  className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+                />
+                <button 
+                  onClick={() => ingestFact(newFactText, newFactSource)} 
+                  disabled={loading || !newFactText.trim() || !newFactSource.trim()}
+                  className="w-full px-3 py-2 bg-blue-600 text-white text-sm rounded hover:bg-blue-700 disabled:opacity-50"
+                >
+                  Ingest Fact
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-2" id="feed">

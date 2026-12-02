@@ -17,6 +17,9 @@ from resolver import ConflictResolver
 from storage import SQLiteStore
 
 
+import os
+from pathlib import Path
+
 graph: MemoryGraph = None
 embeddings: EmbeddingStore = None
 extractor: FactExtractor = None
@@ -46,7 +49,7 @@ app = FastAPI(title="MemoryMesh API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -190,6 +193,32 @@ async def get_stats():
         "subjects": len(graph.subject_index),
         "edges": graph.graph.number_of_edges()
     }
+
+
+@app.delete("/memory")
+async def delete_all_memory():
+    global graph, embeddings, sqlite, resolver
+    
+    # Clear in-memory graph
+    graph = MemoryGraph()
+    
+    # Clear ChromaDB - delete the directory
+    chroma_path = Path("./chroma_db")
+    if chroma_path.exists():
+        import shutil
+        shutil.rmtree(chroma_path)
+    embeddings = EmbeddingStore()
+    
+    # Clear SQLite - delete the file
+    sqlite_path = Path("./memorymesh.db")
+    if sqlite_path.exists():
+        sqlite_path.unlink()
+    sqlite = SQLiteStore()
+    
+    # Re-initialize resolver with new instances
+    resolver = ConflictResolver(graph, embeddings, extractor)
+    
+    return {"message": "All memory cleared", "deleted": True}
 
 
 if __name__ == "__main__":
