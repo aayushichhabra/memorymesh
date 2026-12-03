@@ -91,12 +91,10 @@ async def persist_results(results: List[tuple]):
 @app.post("/query", response_model=QueryResponse)
 async def query(request: QueryRequest):
     where = {}
-    if request.at_time:
-        where["valid_from"] = {"$lte": request.at_time.isoformat()}
     
     results = embeddings.search(
         request.query,
-        n_results=request.limit,
+        n_results=request.limit * 3,
         where=where if where else None,
         min_confidence=request.min_confidence
     )
@@ -105,13 +103,23 @@ async def query(request: QueryRequest):
     for r in results:
         node = graph.get_node(r["id"])
         if node:
+            # Time-travel filter: valid_from <= at_time AND (valid_until is None OR valid_until > at_time)
+            if request.at_time:
+                valid_from = node.temporal.valid_from
+                valid_until = node.temporal.valid_until
+                if valid_from > request.at_time:
+                    continue
+                if valid_until is not None and valid_until <= request.at_time:
+                    continue
             query_results.append(QueryResult(
                 node=node,
                 relevance_score=r["similarity"],
                 explanation=f"Semantic similarity: {r['similarity']:.2f}"
             ))
     
-    naive_results = embeddings.search(request.query, n_results=request.limit)
+    query_results = query_results[:request.limit]
+    
+    naive_results = embeddings.search(request.query, n_results=request.limit * 3)
     naive_query_results = []
     for r in naive_results:
         node = graph.get_node(r["id"])

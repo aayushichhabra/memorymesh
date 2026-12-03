@@ -97,6 +97,7 @@ function App() {
   const [query, setQuery] = useState('');
   const [newFactText, setNewFactText] = useState('');
   const [newFactSource, setNewFactSource] = useState('');
+  const [atTime, setAtTime] = useState('');
   const [queryResults, setQueryResults] = useState<QueryResult[]>([]);
   const [naiveResults, setNaiveResults] = useState<QueryResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -249,6 +250,18 @@ function App() {
     }
   };
 
+  const fetchHistory = async (nodeId: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/history/${nodeId}`);
+      const history = await res.json();
+      if (selectedNode) {
+        setSelectedNode({...selectedNode, _history: history});
+      }
+    } catch (e) {
+      console.error('Failed to fetch history', e);
+    }
+  };
+
   const ingestFact = async (text: string, source: string) => {
     setLoading(true);
     try {
@@ -283,7 +296,7 @@ function App() {
       const res = await fetch(`${API_BASE}/query`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({query, limit: 5})
+        body: JSON.stringify({query, at_time: atTime || undefined, limit: 5})
       });
       const data = await res.json();
       setQueryResults(data.results);
@@ -356,9 +369,20 @@ function App() {
                 placeholder="Query memory... (e.g., 'What python version does Server A use?')"
                 className="w-full px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm"
               />
-              <button onClick={runQuery} disabled={loading} className="mt-2 px-3 py-1 bg-purple-600 text-white text-sm rounded hover:bg-purple-700">
-                Query
-              </button>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="datetime-local"
+                  value={atTime}
+                  onChange={(e) => setAtTime(e.target.value)}
+                  className="flex-1 px-3 py-2 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-purple-500 text-sm"
+                />
+                <button onClick={runQuery} disabled={loading} className="px-3 py-1 bg-purple-600 text-white text-sm rounded hover:bg-purple-700">
+                  Query
+                </button>
+              </div>
+              {atTime && (
+                <p className="text-xs text-gray-500 mt-1">Time-travel: querying memory as of {atTime}</p>
+              )}
             </div>
 
             {/* Manual Ingestion Form */}
@@ -554,13 +578,34 @@ function App() {
                 </div>
 
                 <div className="border-t pt-4">
-                  <h4 className="font-medium mb-2">History</h4>
-                  <button 
-                    onClick={() => fetch(`${API_BASE}/history/${selectedNode.id}`).then(r => r.json()).then(data => console.log(data))}
-                    className="text-sm text-purple-600 hover:underline"
-                  >
-                    View full history chain
-                  </button>
+                  <h4 className="font-medium mb-2">History Chain</h4>
+                  {selectedNode._history && selectedNode._history.length > 0 ? (
+                    <div className="space-y-2">
+                      {selectedNode._history.map((n: any, i: number) => (
+                        <div key={n.id} className="p-3 rounded-lg border flex items-center gap-3 animate-slide-in"
+                             style={{backgroundColor: n.temporal.status === 'currently_valid' ? '#dcfce7' : n.temporal.status === 'superseded' ? '#f3f4f6' : '#fee2e2'}}>
+                          <div className="flex items-center gap-1">
+                            {i < selectedNode._history.length - 1 && <span className="text-gray-400 text-xs">↓ superseded by</span>}
+                          </div>
+                          <div className="flex-1">
+                            <p className="text-sm font-medium text-gray-800">{n.fact}</p>
+                            <div className="flex items-center gap-2">
+                              {getStatusBadge(n.temporal.status)}
+                              <span className="text-xs text-gray-500">{new Date(n.temporal.valid_from).toLocaleString()}</span>
+                              {n.temporal.valid_until && <span className="text-xs text-gray-500">→ {new Date(n.temporal.valid_until).toLocaleString()}</span>}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <button 
+                      onClick={() => fetchHistory(selectedNode.id)}
+                      className="text-sm text-purple-600 hover:underline"
+                    >
+                      View full history chain
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

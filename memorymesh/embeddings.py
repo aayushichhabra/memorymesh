@@ -55,14 +55,23 @@ class EmbeddingStore:
         where: Optional[Dict[str, Any]] = None,
         min_confidence: float = 0.0
     ) -> List[Dict[str, Any]]:
-        where_clause = where or {}
+        conditions = []
+        if where:
+            for key, val in where.items():
+                conditions.append({key: val})
         if min_confidence > 0:
-            where_clause["confidence"] = {"$gte": min_confidence}
+            conditions.append({"confidence": {"$gte": min_confidence}})
+        
+        where_clause = None
+        if len(conditions) == 1:
+            where_clause = conditions[0]
+        elif len(conditions) > 1:
+            where_clause = {"$and": conditions}
         
         results = self.collection.query(
             query_texts=[query],
             n_results=n_results,
-            where=where_clause if where_clause else None,
+            where=where_clause,
             include=["documents", "metadatas", "distances"]
         )
         
