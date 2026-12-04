@@ -3,7 +3,7 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime
 import os
 
-from models import MemoryNode, Provenance, TemporalValidity, SourceType
+from models import MemoryNode, Provenance, TemporalValidity, SourceType, SOURCE_RELIABILITY
 from graph import MemoryGraph
 
 
@@ -156,7 +156,9 @@ Example output:
                 source_name=source_name,
                 extractor_confidence=fact.get("confidence", 0.8),
                 raw_text=fact.get("fact", ""),
-                metadata=context or {}
+                metadata=context or {},
+                source_reliability=SOURCE_RELIABILITY.get(source_type, 0.85),
+                evidence_chain=[]
             )
             temporal = TemporalValidity()
             node = MemoryNode(

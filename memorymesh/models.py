@@ -1,8 +1,9 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any, Literal
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 import uuid
+import math
 
 
 class ResolutionStrategy(str, Enum):
@@ -28,6 +29,17 @@ class SourceType(str, Enum):
     SYSTEM = "system"
 
 
+SOURCE_RELIABILITY = {
+    SourceType.SYSTEM: 1.0,
+    SourceType.DOCUMENT: 0.95,
+    SourceType.API: 0.9,
+    SourceType.USER_INPUT: 0.85,
+    SourceType.INFERENCE: 0.7,
+}
+
+CONFIDENCE_HALF_LIFE_DAYS = 30
+
+
 class Provenance(BaseModel):
     source_id: str
     source_type: SourceType
@@ -36,12 +48,14 @@ class Provenance(BaseModel):
     extractor_confidence: float = Field(ge=0.0, le=1.0)
     raw_text: str
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    source_reliability: float = Field(default=0.85, ge=0.0, le=1.0)
+    evidence_chain: List[str] = Field(default_factory=list)  # node_ids that support this fact
 
 
 class TemporalValidity(BaseModel):
     valid_from: datetime = Field(default_factory=datetime.utcnow)
     valid_until: Optional[datetime] = None
-    superseded_by: Optional[str] = None  # node_id that supersedes this
+    superseded_by: Optional[str] = None
     status: ValidityStatus = ValidityStatus.CURRENTLY_VALID
 
 
@@ -58,6 +72,28 @@ class MemoryNode(BaseModel):
     tags: List[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
+    
+    def get_decayed_confidence(self, at_time: Optional[datetime] = None) -> float:
+        """Calculate confidence with time decay (exponential decay)."""
+        reference_time = at_time or datetime.utcnow()
+        age_days = (reference_time - self.created_at).total_seconds() / 86400
+        if age_days <= 0:
+            return self.confidence
+        decay_factor = math.exp(-math.log(2) * age_days / CONFIDENCE_HALF_LIFE_DAYS)
+        source_rel = self.provenance.source_reliability
+        extractor_conf = self.provenance.extractor_confidence
+        base_confidence = self.confidence * source_rel * extractor_conf
+        return min(1.0, base_confidence * decay_factor)
+    
+    def get_effective_confidence(self, at_time: Optional[datetime] = None) -> float:
+        """Get effective confidence considering status and decay."""
+        if self.temporal.status in (ValidityStatus.SUPERSEDED, ValidityStatus.REJECTED):
+            return 0.0
+        if self.temporal.status == ValidityStatus.CONTRADICTED:
+            return self.get_decayed_confidence(at_time) * 0.3
+        if self.temporal.status == ValidityStatus.HISTORICALLY_VALID:
+            return self.get_decayed_confidence(at_time) * 0.5
+        return self.get_decayed_confidence(at_time)
 
 
 class MemoryEdge(BaseModel):
@@ -96,6 +132,7 @@ class QueryResult(BaseModel):
     node: MemoryNode
     relevance_score: float
     explanation: str
+    effective_confidence: float = 0.0
 
 
 class QueryResponse(BaseModel):

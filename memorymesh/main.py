@@ -57,7 +57,7 @@ app.add_middleware(
 
 
 @app.post("/ingest", response_model=IngestionResponse)
-async def ingest(request: IngestionRequest, background_tasks: BackgroundTasks):
+async def ingest(request: IngestionRequest):
     facts = extractor.extract_facts(
         request.text, request.source_name, request.source_type, request.context
     )
@@ -67,17 +67,7 @@ async def ingest(request: IngestionRequest, background_tasks: BackgroundTasks):
     
     primary_node, action, affected = results[0]
     
-    background_tasks.add_task(persist_results, results)
-    
-    return IngestionResponse(
-        node_id=primary_node.id,
-        action=action,
-        message=f"Fact '{primary_node.fact}' {action.value}d",
-        affected_nodes=affected
-    )
-
-
-async def persist_results(results: List[tuple]):
+    # Persist synchronously
     for node, action, affected in results:
         sqlite.save_node(node)
         for edge in graph.get_edges(node.id):
@@ -86,6 +76,13 @@ async def persist_results(results: List[tuple]):
             affected_node = graph.get_node(aid)
             if affected_node:
                 sqlite.save_node(affected_node)
+    
+    return IngestionResponse(
+        node_id=primary_node.id,
+        action=action,
+        message=f"Fact '{primary_node.fact}' {action.value}d",
+        affected_nodes=affected
+    )
 
 
 @app.post("/query", response_model=QueryResponse)
@@ -114,7 +111,8 @@ async def query(request: QueryRequest):
             query_results.append(QueryResult(
                 node=node,
                 relevance_score=r["similarity"],
-                explanation=f"Semantic similarity: {r['similarity']:.2f}"
+                explanation=f"Semantic similarity: {r['similarity']:.2f}",
+                effective_confidence=node.get_effective_confidence(request.at_time)
             ))
     
     query_results = query_results[:request.limit]
@@ -127,7 +125,8 @@ async def query(request: QueryRequest):
             naive_query_results.append(QueryResult(
                 node=node,
                 relevance_score=r["similarity"],
-                explanation=f"Naive vector search: {r['similarity']:.2f}"
+                explanation=f"Naive vector search: {r['similarity']:.2f}",
+                effective_confidence=node.get_effective_confidence(request.at_time)
             ))
     
     return QueryResponse(
@@ -183,6 +182,53 @@ async def get_provenance(node_id: str):
         "provenance": node.provenance,
         "history": graph.get_history(node_id),
         "edges": [e.model_dump() for e in graph.get_edges(node_id)]
+    }
+
+
+@app.get("/evidence/{node_id}")
+async def get_evidence_chain(node_id: str):
+    """Get the evidence chain for a node - supporting facts and sources."""
+    node = graph.get_node(node_id)
+    if not node:
+        raise HTTPException(status_code=404, detail="Node not found")
+    
+    evidence_chain = []
+    for evidence_id in node.provenance.evidence_chain:
+        evidence_node = graph.get_node(evidence_id)
+        if evidence_node:
+            evidence_chain.append({
+                "id": evidence_node.id,
+                "fact": evidence_node.fact,
+                "subject": evidence_node.subject,
+                "confidence": evidence_node.confidence,
+                "status": evidence_node.temporal.status,
+                "source": evidence_node.provenance.source_name,
+                "extracted_at": evidence_node.provenance.extracted_at,
+            })
+    
+    # Also get supporting edges
+    supporting = []
+    for edge in graph.get_edges(node_id):
+        if edge.relation == "supports":
+            supporting_node = graph.get_node(edge.source_id)
+            if supporting_node:
+                supporting.append({
+                    "id": supporting_node.id,
+                    "fact": supporting_node.fact,
+                    "confidence": supporting_node.confidence,
+                    "strength": edge.strength,
+                })
+    
+    return {
+        "node_id": node_id,
+        "fact": node.fact,
+        "effective_confidence": node.get_effective_confidence(),
+        "source_reliability": node.provenance.source_reliability,
+        "extractor_confidence": node.provenance.extractor_confidence,
+        "evidence_chain": evidence_chain,
+        "supporting_facts": supporting,
+        "age_days": (datetime.utcnow() - node.created_at).total_seconds() / 86400,
+        "half_life_days": 30,
     }
 
 
